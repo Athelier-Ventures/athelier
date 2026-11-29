@@ -15,3 +15,5 @@
 .catalog__gallery-button img{display:block;max-width:100%;max-height:100%;object-fit:contain}
 .catalog__media .catalog__image-hint{font:400 11px/1.4 system-ui,sans-serif;color:#876b61;margin:8px 0 0}
 @media(max-width:760px){.catalog__image-link{min-height:180px}.catalog__media .catalog__image{height:auto;max-height:70vh}.catalog__gallery-button{width:64px;height:64px}}
+
+.catalog__video{margin-top:12px;padding:8px;background:#f7ede8;border-radius:8px}.catalog__video video{display:block;object-fit:contain}.catalog__image-link:is(button){cursor:pointer;padding:0}.catalog__photos select{max-width:100%;padding:6px}.catalog__photos button{padding:6px 10px;cursor:pointer}.catalog__photos fieldset{max-width:100%}

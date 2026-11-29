@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { reviseConfiguredCartItem, type CartItem, type PublicProduct } from "@/lib/cart-client";
-import { deletePrivatePhotos, storePrivatePhotos, validateCustomerPhotos, type PendingPhoto, type PhotoReference } from "@/lib/private-cart-photos";
-import { notebookDiscQuota, isStandardNotebookDiscOption, type ConfiguredChoice } from "@/lib/commerce";
+import { deletePrivatePhotos, storePrivatePhotos, type PendingPhoto, type PhotoReference } from "@/lib/private-cart-photos";
+import { isStandardNotebook, isStandardNotebookDiscOption, type ConfiguredChoice } from "@/lib/commerce";
+
+import {PhotoEditor,DiscPicker,PaperPreview,type PhotoDraft} from "@/app/photo-configuration";
 
 type Props = {
   item: CartItem;
@@ -22,8 +24,7 @@ export default function CartItemEditor({item, en, onSave, onCancel}: Props) {
   const [saving, setSaving] = useState(false);
   const [quantity, setQuantity] = useState(item.quantity);
   const [choices, setChoices] = useState<ConfiguredChoice[]>(item.selections.map(x=>({...x})));
-  const [keptPhotos, setKeptPhotos] = useState<PhotoReference[]>(item.photoAttachments ?? []);
-  const [pending, setPending] = useState<Record<string, File[]>>({});
+  const [photos,setPhotos]=useState<PhotoDraft[]>(item.photoAttachments??[]);
 
   const money = (cents:number) => new Intl.NumberFormat(en ? "en-MX" : "es-MX", {style:"currency",currency:"MXN"}).format(cents/100);
 
@@ -56,14 +57,8 @@ export default function CartItemEditor({item, en, onSave, onCancel}: Props) {
     return()=>{active=false;};
   },[item.productId,en,item.selections]);
 
-  const discQuota=product ? notebookDiscQuota(product,choices) : null;
-  const discLimitMessage=en ? "Maximum 8 discs in total per notebook (pink + blue)." : "Máximo 8 discos en total por libreta (rosas + azules).";
-  function toggle(groupId:string, optionId:string, selection:"single"|"multiple"){
-    const option=product?.optionGroups.find(group=>group.id===groupId)?.options.find(x=>x.id===optionId);
-    const selected=choices.some(c=>c.groupId===groupId&&c.optionId===optionId);
-    if(product && option && isStandardNotebookDiscOption(product,option) && !selected && discQuota && discQuota.remaining<1){
-      setError(discLimitMessage);return;
-    }
+  const discLimitMessage=en?"Choose eight discs of one color.":"Selecciona 8 discos de un solo color.";
+  function toggle(groupId:string,optionId:string,selection:"single"|"multiple"){
     setError("");
     setChoices(old=>{
       const exists=old.some(c=>c.groupId===groupId&&c.optionId===optionId);
@@ -74,7 +69,7 @@ export default function CartItemEditor({item, en, onSave, onCancel}: Props) {
 
   const preview=(()=>{
     if(!product)return null;
-    try{return reviseConfiguredCartItem(item,product,choices,quantity,keptPhotos);}
+    try{return reviseConfiguredCartItem(item,product,choices,quantity,photos.map(({file,...p})=>p));}
     catch{return null;}
   })();
 
@@ -83,29 +78,12 @@ export default function CartItemEditor({item, en, onSave, onCancel}: Props) {
     setError("");setSaving(true);
     let storedNew:PhotoReference[]=[];
     try {
-      const slots=product.photoSlots??[];
-      if(keptPhotos.some(photo=>!slots.some(slot=>slot.id===photo.slotId)))
-        throw new Error(en ? "An existing photo section is no longer available. Remove those files before saving." : "Una sección de fotografías ya no está disponible. Quita esos archivos antes de guardar.");
-      const toStore:PendingPhoto[]=[];
-      for(const slot of slots){
-        const files=pending[slot.id]??[];
-        const invalid=validateCustomerPhotos(files,slot.maxFiles);
-        if(invalid)throw new Error(invalid);
-        const existing=keptPhotos.filter(photo=>photo.slotId===slot.id).length;
-        if(existing+files.length>slot.maxFiles)
-          throw new Error(en ? "Too many photos in " + slot.label + ". Remove an existing image first." : "Demasiadas fotografías en "+slot.label+". Quita alguna fotografía anterior.");
-        for(const file of files){
-          toStore.push({id:crypto.randomUUID(),slotId:slot.id,slotLabel:slot.label,fileName:file.name,file});
-        }
-      }
-      if(keptPhotos.length+toStore.length>10)
-        throw new Error(en ? "Maximum 10 images per configured product." : "Máximo 10 imágenes por producto configurado.");
-      // Confirm quantities, price and required groups before writing any photo.
-      reviseConfiguredCartItem(item,product,choices,quantity,keptPhotos);
+      const references=photos.map(({file,...p})=>p);
+      const toStore:PendingPhoto[]=photos.flatMap(p=>p.file?[{...p,file:p.file}]:[]);
+      const updated=reviseConfiguredCartItem(item,product,choices,quantity,references);
       storedNew=await storePrivatePhotos(item.id,toStore);
-      const updated=reviseConfiguredCartItem(item,product,choices,quantity,[...keptPhotos,...storedNew]);
       onSave(updated); // The parent saves the entire cart atomically before photos are deleted.
-      const discarded=(item.photoAttachments??[]).filter(photo=>!keptPhotos.some(kept=>kept.id===photo.id));
+      const discarded=(item.photoAttachments??[]).filter(photo=>!photos.some(kept=>kept.id===photo.id));
       if(discarded.length)void deletePrivatePhotos(item.id,discarded).catch(()=>{});
     }catch(e){
       if(storedNew.length)void deletePrivatePhotos(item.id,storedNew).catch(()=>{});
@@ -131,13 +109,12 @@ export default function CartItemEditor({item, en, onSave, onCancel}: Props) {
       </button>}
       {product.optionGroups.map(group=><fieldset className="cart__editor-group" key={group.id} disabled={saving}>
         <legend>{group.title}{group.required?" *":""}</legend>
-        {discQuota && group.options.some(option=>isStandardNotebookDiscOption(product,option)) &&
-          <p className="cart__disc-quota" role="status">{en?"Discs chosen":"Discos elegidos"}: <strong>{discQuota.selected}/{discQuota.maximum}</strong> · {en?"pink + blue combined":"rosas + azules combinados"}</p>}
+        <DiscPicker product={product} group={group} choices={choices} onChange={next=>{setChoices(next);setError("");}} en={en}/>
         {group.selection==="single"&&!group.required&&<button type="button" className="cart__editor-none"
           onClick={()=>setChoices(old=>old.filter(x=>x.groupId!==group.id))}>
           {en?"No selection":"Sin selección"}
         </button>}
-        {group.options.map(option=>{
+        {group.options.filter(o=>!isStandardNotebookDiscOption(product,o)).map(option=>{
           const active=choices.find(x=>x.groupId===group.id&&x.optionId===option.id);
           return <div className="cart__editor-option" key={option.id}>
             <label>
@@ -148,43 +125,19 @@ export default function CartItemEditor({item, en, onSave, onCancel}: Props) {
             {active&&option.pricingMode==="perUnit"&&<label className="cart__editor-units">
               {en?"Units":"Unidades"}
               <input type="number" min={1}
-                max={discQuota && isStandardNotebookDiscOption(product,option)
-                  ? Math.max(1,discQuota.maximum-(discQuota.selected-(active.units??1))) : 1000}
+                max={1000}
                 value={active.units??1} onChange={e=>{
                 const units=Number(e.target.value);
-                const isDisc=isStandardNotebookDiscOption(product,option);
-                const max=discQuota && isDisc ? Math.max(1,discQuota.maximum-(discQuota.selected-(active.units??1))) : 1000;
-                if(!Number.isSafeInteger(units)||units<1||units>max){
-                  setError(isDisc ? discLimitMessage : (en?"Enter a valid quantity.":"Ingresa una cantidad válida."));return;
-                }
+                if(!Number.isSafeInteger(units)||units<1||units>1000){setError(en?"Enter a valid quantity.":"Ingresa una cantidad válida.");return;}
                 setError("");
                 setChoices(old=>old.map(x=>x.groupId===group.id&&x.optionId===option.id?{...x,units}:x));
               }}/>
             </label>}
           </div>;
         })}
+        {isStandardNotebook(product)&&<PaperPreview group={group} choices={choices} en={en}/>}
       </fieldset>)}
-      {(product.photoSlots??[]).length>0&&<div className="cart__editor-photos">
-        <h4>{en?"Personalization photos":"Fotografías para personalizar"}</h4>
-        {product.photoSlots?.map(slot=><div className="cart__editor-photo-slot" key={slot.id}>
-          <strong>{slot.label} <small>({en?"maximum":"máximo"} {slot.maxFiles})</small></strong>
-          {keptPhotos.filter(photo=>photo.slotId===slot.id).map(photo=><div className="cart__editor-existing" key={photo.id}>
-            <span>{photo.fileName}</span>
-            <button type="button" disabled={saving} onClick={()=>setKeptPhotos(old=>old.filter(x=>x.id!==photo.id))}>
-              {en?"Remove photo":"Quitar foto"}
-            </button>
-          </div>)}
-          <input type="file" accept="image/jpeg,image/png,image/webp" multiple={slot.maxFiles>1}
-            disabled={saving} aria-label={(en?"Add photos for ":"Agregar fotos para ")+slot.label}
-            onChange={e=>{
-              const files=Array.from(e.target.files??[]);
-              const invalid=validateCustomerPhotos(files,slot.maxFiles);
-              if(invalid){setError(invalid);e.target.value="";return;}
-              setPending(old=>({...old,[slot.id]:files}));setError("");
-            }}/>
-          {(pending[slot.id]?.length??0)>0&&<small>{pending[slot.id].map(file=>file.name).join(", ")}</small>}
-        </div>)}
-      </div>}
+      {(product.photoSlots??[]).length>0&&<PhotoEditor product={product} photos={photos} onChange={setPhotos} onError={setError} en={en} disabled={saving} itemId={item.id}/>}
       <div className="cart__editor-summary">
         <label>{en?"Product quantity":"Cantidad de productos"}
           <input type="number" min={1} max={1000} disabled={saving} value={quantity}
