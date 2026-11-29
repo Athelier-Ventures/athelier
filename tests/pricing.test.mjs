@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { configuredUnitPriceCents, notebookDiscQuota } from "../src/lib/commerce.ts";
+import { configuredUnitPriceCents, notebookDiscQuota, notebookOptionGroups, configuredPhotoPriceCents, NOTEBOOK_INNER_SLOT } from "../src/lib/commerce.ts";
 
 function fixture(allowBasePurchase = false) {
   return {
@@ -60,7 +60,7 @@ test("8 pink discs and 8 blue discs are both valid, and mixed colours share a ma
   const product=standardDiscFixture();
   assert.equal(configuredUnitPriceCents(product,[pink(8)]),39200);
   assert.equal(configuredUnitPriceCents(product,[blue(8)]),39200);
-  assert.equal(configuredUnitPriceCents(product,[pink(5),blue(3)]),39200);
+  assert.throws(()=>configuredUnitPriceCents(product,[pink(5),blue(3)]),/DISC_LIMIT_EXCEEDED/);
   assert.deepEqual(notebookDiscQuota(product,[pink(5),blue(3)]),{selected:8,remaining:0,maximum:8});
 });
 
@@ -71,10 +71,23 @@ test("nine or more discs are rejected even when split among colours",()=>{
   assert.throws(()=>configuredUnitPriceCents(product,[pink(0)]),/DISC_LIMIT_EXCEEDED/);
 });
 
-test("disc quota ignores other per-unit extras and does not affect other products",()=>{
+test("legacy photo options are retired, all five disc colors are available",()=>{
   const product=standardDiscFixture();
-  assert.equal(configuredUnitPriceCents(product,[pink(8),photos(12)]),51200);
-  assert.equal(notebookDiscQuota(product,[pink(5),blue(3),photos(10)])?.selected,8);
+  assert.throws(()=>configuredUnitPriceCents(product,[photos(12)]),/Unknown configuration option/);
+  assert.equal(notebookOptionGroups(product)[0].options.length,5);
+  assert.equal(configuredUnitPriceCents(product,[{groupId:"extras",optionId:"standard-disc-verde",units:8}]),39200);
   assert.equal(configuredUnitPriceCents({...product,title:"Otro artículo"},[pink(12)]),44800);
   assert.equal(configuredUnitPriceCents(product,[]),28000);
+});
+const print=(paper,copies)=>({slotId:NOTEBOOK_INNER_SLOT,paper,copies});
+test("12 opalina included, 90 extra maximum, photo paper from first copy",()=>{
+  const p=standardDiscFixture();
+  assert.equal(configuredPhotoPriceCents(p,[print("opalina",12)]),0);
+  assert.equal(configuredPhotoPriceCents(p,[print("opalina",13),print("photographic",2),print("laminated",3)]),7000);
+  assert.equal(configuredPhotoPriceCents(p,[print("opalina",102)]),45000);
+  assert.throws(()=>configuredPhotoPriceCents(p,[print("opalina",103)]),/102/);
+  assert.throws(()=>configuredPhotoPriceCents(p,[print("opalina",0)]),/copias/);
+  assert.throws(()=>configuredPhotoPriceCents(p,[{slotId:"standard-notebook-cover",copies:2}]),/interiores/);
+  assert.equal(configuredPhotoPriceCents(p,[{slotId:"standard-notebook-cover"},print("opalina",12)]),0);
+  assert.equal(configuredPhotoPriceCents(p,[...Array.from({length:102},()=>print("opalina",1))]),45000);
 });

@@ -2,13 +2,14 @@
 
 import type { CartLineSnapshot, ConfiguredChoice, CommercialProduct, PhotoSlot } from "@/lib/commerce";
 import type { PhotoReference } from "@/lib/private-cart-photos";
-import { configuredUnitPriceCents } from "@/lib/commerce";
+import { configuredUnitPriceCents, configuredPhotoPriceCents } from "@/lib/commerce";
 
 const STORAGE_KEY = "athelier:global-cart:v1";
 
 export type PublicProduct = Pick<CommercialProduct, "id" | "title" | "basePriceCents" | "optionGroups" | "lineIds"> & {
   description?: string;
   imageUrl?: string;
+  videoUrl?: string;
   galleryImageUrls?: string[];
   currency: "MXN";
   allowBasePurchase?: boolean;
@@ -41,7 +42,7 @@ export function addConfiguredProduct(product: PublicProduct, choices: Configured
     status: "published",
     currency: "MXN",
     baseMaterials: [],
-  } as CommercialProduct, choices);
+  } as CommercialProduct, choices) + configuredPhotoPriceCents(product,photoAttachments);
   const optionLabels = choices.map(choice => {
     const option = product.optionGroups.find(g => g.id === choice.groupId)?.options.find(o => o.id === choice.optionId);
     return option ? option.label + (choice.units && choice.units > 1 ? " × " + choice.units : "") : "";
@@ -72,7 +73,7 @@ export function reviseConfiguredCartItem(
   }
   const unitPriceCents = configuredUnitPriceCents({
     ...product, status: "published", baseMaterials: [],
-  } as CommercialProduct, choices);
+  } as CommercialProduct, choices) + configuredPhotoPriceCents(product,photoAttachments);
   if (!Number.isSafeInteger(unitPriceCents * quantity))
     throw new Error("El subtotal es demasiado grande.");
   const optionLabels = choices.map(choice => {

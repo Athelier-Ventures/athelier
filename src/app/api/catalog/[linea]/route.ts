@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { apiError, publicDatabase, AdminApiError } from "@/lib/admin-server";
 import { findBusinessLine } from "@/lib/brand";
-import { permitsBasePurchase, photoSlotsForProduct, type CommercialProduct } from "@/lib/commerce";
+import { permitsBasePurchase, photoSlotsForProduct, notebookOptionGroups, type CommercialProduct } from "@/lib/commerce";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,12 +20,12 @@ export async function GET(_request: Request, { params }: Params) {
       if(!payload||typeof payload!=="object"||!("items" in payload)||!Array.isArray(payload.items))
         throw new AdminApiError(503,"PREVIEW_CATALOG_INVALID","Catálogo de prueba inválido.");
       const items=payload.items.map((raw:unknown)=>{
-        const p=raw as {id:string;title:string;description?:string;imageUrl?:string;galleryImageUrls?:string[];allowBasePurchase?:boolean;photoSlots?:unknown[];basePriceCents:number;optionGroups:unknown[];lineIds:string[]};
-        return {id:p.id,title:p.title,description:p.description??"",imageUrl:p.imageUrl??"",
+        const p=raw as {id:string;title:string;description?:string;imageUrl?:string;videoUrl?:string;galleryImageUrls?:string[];allowBasePurchase?:boolean;photoSlots?:unknown[];basePriceCents:number;optionGroups:unknown[];lineIds:string[]};
+        return {id:p.id,title:p.title,description:p.description??"",imageUrl:p.imageUrl??"",videoUrl:p.videoUrl??"",
           galleryImageUrls:Array.isArray(p.galleryImageUrls)?p.galleryImageUrls:[],
           allowBasePurchase:permitsBasePurchase(p as CommercialProduct),
           photoSlots:photoSlotsForProduct({title:p.title,photoSlots:p.photoSlots?.length ? p.photoSlots as CommercialProduct['photoSlots'] : undefined}),basePriceCents:p.basePriceCents,currency:"MXN",
-          optionGroups:p.optionGroups??[],lineIds:p.lineIds??[]};
+          optionGroups:notebookOptionGroups({title:p.title,optionGroups:(p.optionGroups??[]) as CommercialProduct["optionGroups"]}),lineIds:p.lineIds??[]};
       }).filter((p:{lineIds:string[]})=>p.lineIds.includes(linea));
       return NextResponse.json({items},{headers:{"Cache-Control":"no-store","X-Athelier-Preview-Data":"public-catalog-read-only"}});
     }
@@ -39,12 +39,13 @@ export async function GET(_request: Request, { params }: Params) {
         title: product.title,
         description: product.description ?? "",
         imageUrl: product.imageUrl ?? "",
+        videoUrl: product.videoUrl ?? "",
         galleryImageUrls: Array.isArray(product.galleryImageUrls) ? product.galleryImageUrls : [],
         allowBasePurchase: permitsBasePurchase(product as CommercialProduct),
         photoSlots: photoSlotsForProduct(product as CommercialProduct),
         basePriceCents: product.basePriceCents,
         currency: "MXN",
-        optionGroups: product.optionGroups ?? [],
+        optionGroups: notebookOptionGroups({title:product.title,optionGroups:product.optionGroups??[]}),
         lineIds: product.lineIds ?? [],
       };
     }).filter(product => product.lineIds.includes(linea));
