@@ -3,20 +3,22 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { AdminApiError, publicDatabase } from "@/lib/admin-server";
 import { productImageBucket, verifyImage } from "@/lib/product-image-storage";
-import { configuredUnitPriceCents, photoSlotsForProduct, type CommercialProduct } from "@/lib/commerce";
+import { configuredUnitPriceCents, configuredPhotoPriceCents, photoSlotsForProduct, isStandardNotebook, MAX_REQUEST_PHOTOS, MAX_PHOTO_COPIES, type PhotoPrint, type CommercialProduct } from "@/lib/commerce";
 
 const id = z.string().uuid();
 const customerItem = z.object({
   id,
   productId: z.string().min(1).max(200),
   quantity: z.number().int().min(1).max(1000),
+  expectedUnitPriceCents: z.number().int().nonnegative().safe().optional(),
   selections: z.array(z.object({
     groupId: z.string().min(1).max(200), optionId: z.string().min(1).max(200),
     units: z.number().int().min(1).max(1000).optional(),
   }).strict()).max(50),
   photos: z.array(z.object({
     id, slotId: z.string().min(1).max(200), fileName: z.string().min(1).max(180),
-  }).strict()).max(10),
+    paper:z.enum(["opalina","photographic","laminated"]).optional(), copies:z.number().int().min(1).max(MAX_PHOTO_COPIES).optional(),
+  }).strict()).max(MAX_REQUEST_PHOTOS),
 }).strict();
 export const requestSchema = z.object({
   name: z.string().trim().min(2).max(100),
@@ -64,33 +66,38 @@ export async function limitRequests(request: Request) {
   });
 }
 
-export type RequestAttachment = {
+export type RequestAttachment = PhotoPrint & {
   id:string;itemId:string;productId:string;slotId:string;slotLabel:string;fileName:string;uploaded:boolean;contentType?:string;size?:number;
 };
 export async function verifyRequestItems(items: z.infer<typeof customerItem>[]) {
   const db=publicDatabase();
   const result: Array<{id:string;productId:string;productTitle:string;quantity:number;unitPriceCents:number;linePriceCents:number;selections:z.infer<typeof customerItem>["selections"]}>=[];
   const photos:RequestAttachment[]=[];
+  let hasNotebook=false;
   for (const item of items) {
     const productRef=db.collection("admin_products").doc(item.productId);
     const doc=await productRef.get();
     const product=doc.data();
     if (!doc.exists || product?.status!=="published") throw new AdminApiError(409,"PRODUCT_UNAVAILABLE","Uno de los productos ya no está publicado.");
+    hasNotebook ||= isStandardNotebook(product as CommercialProduct);
     let unitPriceCents:number;
     try {unitPriceCents=configuredUnitPriceCents({...product,id:doc.id} as CommercialProduct,item.selections);} catch {
       throw new AdminApiError(409,"OPTIONS_CHANGED","Las opciones del producto cambiaron. Actualiza el carrito.");
     }
+    try{unitPriceCents+=configuredPhotoPriceCents(product as CommercialProduct,item.photos);}catch(e){throw new AdminApiError(400,"INVALID_PHOTOS",e instanceof Error?e.message:"Fotografías no válidas.");}
+    if(item.expectedUnitPriceCents!==undefined&&item.expectedUnitPriceCents!==unitPriceCents)throw new AdminApiError(409,"PRICE_CHANGED","El precio cambió. Edita el producto en tu carrito antes de enviar.");
     const slots=photoSlotsForProduct(product as CommercialProduct);
     for (const photo of item.photos) {
       const slot=slots.find(x=>x.id===photo.slotId);
       if (!slot) throw new AdminApiError(400,"INVALID_PHOTO_SLOT","La sección de fotos ya no está disponible.");
       if (item.photos.filter(x=>x.slotId===slot.id).length>slot.maxFiles)
         throw new AdminApiError(400,"TOO_MANY_PHOTOS","Superaste el máximo de fotos permitido para esta sección.");
-      photos.push({id:photo.id,itemId:item.id,productId:item.productId,slotId:slot.id,slotLabel:slot.label,fileName:photo.fileName,uploaded:false});
+      photos.push({id:photo.id,itemId:item.id,productId:item.productId,slotId:slot.id,slotLabel:slot.label,fileName:photo.fileName,uploaded:false,...(photo.paper!==undefined?{paper:photo.paper}:{}),...(photo.copies!==undefined?{copies:photo.copies}:{})});
     }
     result.push({id:item.id,productId:item.productId,productTitle:String(product.title),quantity:item.quantity,unitPriceCents,linePriceCents:unitPriceCents*item.quantity,selections:item.selections});
   }
-  if(photos.length>20) throw new AdminApiError(400,"TOO_MANY_PHOTOS","Máximo 20 fotografías por solicitud.");
+  const maxPhotos=hasNotebook?MAX_REQUEST_PHOTOS:20;
+  if(photos.length>maxPhotos) throw new AdminApiError(400,"TOO_MANY_PHOTOS","Máximo "+maxPhotos+" archivos por solicitud.");
   if(new Set(photos.map(p=>p.id)).size!==photos.length)throw new AdminApiError(400,"DUPLICATE_PHOTO","Fotografías repetidas.");
   return {items:result,photos,totalCents:result.reduce((n,x)=>n+x.linePriceCents,0)};
 }

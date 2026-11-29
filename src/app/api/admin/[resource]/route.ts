@@ -108,6 +108,7 @@ async function validateReferences(db: Firestore, resource: Resource, data: Recor
     data.taxCents = breakdown.taxCents;
   }
   if (resource === "products") {
+    data.optionImageUrls=(data.optionGroups as Array<{options:Array<{imageUrl?:string}>}>).flatMap(g=>g.options.map(o=>o.imageUrl).filter((url):url is string=>Boolean(url)));
     for (const line of data.baseMaterials as Array<{ materialId: string }>) {
       if (!(await catalog(db, "materials").doc(line.materialId).get()).exists)
         throw new AdminApiError(400, "MISSING_MATERIAL", "Un insumo del producto ya no existe");

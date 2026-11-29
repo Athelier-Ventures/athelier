@@ -5,7 +5,7 @@ import Link from "next/link";
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
 import { browserAuth, googleProvider } from "@/lib/firebase-client";
 import { businessLines, type LineId } from "@/lib/brand";
-import { purchaseTotalCostCents, purchaseUnitCount, weightedUnitCost, configuredUnitPriceCents, materialCostEstimateCents, permitsBasePurchase, photoSlotsForProduct, type Purchase, type CommercialProduct } from "@/lib/commerce";
+import { purchaseTotalCostCents, purchaseUnitCount, weightedUnitCost, configuredUnitPriceCents, materialCostEstimateCents, permitsBasePurchase, photoSlotsForProduct, notebookOptionGroups, type Purchase, type CommercialProduct } from "@/lib/commerce";
 import { inclusiveTaxBreakdown, type VatTreatment } from "@/lib/iva";
 import "./admin.css";
 
@@ -14,23 +14,23 @@ type CustomerRequest = {
   id:string;name:string;email:string;phone:string;note:string;createdAt:string;
   status:string;totalCents:number;reviewedAt?:string;reviewedBy?:string;
   items:Array<{id:string;productTitle:string;quantity:number;unitPriceCents:number;selections:Array<{groupId:string;optionId:string;units?:number}>}>;
-  photos:Array<{id:string;itemId:string;slotLabel:string;fileName:string;uploaded:boolean}>;
+  photos:Array<{id:string;itemId:string;slotLabel:string;paper?: "opalina"|"photographic"|"laminated";copies?:number;fileName:string;uploaded:boolean}>;
 };
 type UnitDraft = { name: string; symbol: string; kind: "base" | "derived"; baseUnitId: string; unitsPerUnit: string; active: boolean };
 const emptyUnit = (): UnitDraft => ({name:"",symbol:"",kind:"base",baseUnitId:"",unitsPerUnit:"1",active:true});
 const legacyUnits: Record<string,string> = {sheet:"Hoja",piece:"Pieza",gram:"Gramo",millilitre:"Mililitro",centimetre:"Centímetro"};
 type Entry = { id: string; [key: string]: unknown };
-type Option = { id: string; label: string; priceCents: number; pricingMode: "fixed" | "perUnit" };
+type Option = { id: string; label: string; priceCents: number; pricingMode: "fixed" | "perUnit"; imageUrl?:string };
 type Group = { id: string; title: string; selection: "single" | "multiple"; required: boolean; minSelections?: number; maxSelections?: number; options: Option[] };
 type PhotoSlot = { id: string; label: string; maxFiles: number };
 type Bill = { materialId: string; unitsConsumed: number };
-type Draft = { title: string; description: string; imageUrl: string; galleryImageUrls: string[]; allowBasePurchase: boolean; photoSlots: PhotoSlot[]; basePriceCents: number; currency: "MXN"; lineIds: LineId[]; status: "draft" | "published" | "archived"; optionGroups: Group[]; baseMaterials: Bill[] };
+type Draft = { title: string; description: string; imageUrl: string; videoUrl:string; galleryImageUrls: string[]; allowBasePurchase: boolean; photoSlots: PhotoSlot[]; basePriceCents: number; currency: "MXN"; lineIds: LineId[]; status: "draft" | "published" | "archived"; optionGroups: Group[]; baseMaterials: Bill[] };
 const resources: Resource[] = ["suppliers", "units", "materials", "presentations", "purchases", "products"];
 const tabs: Record<Resource, string> = { suppliers: "Proveedores", units: "Unidades", materials: "Insumos", presentations: "Presentaciones", purchases: "Compras", products: "Productos" };
 const money = (cents: number) => new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(cents / 100);
 const asCents = (value: string) => Math.round(Number(value) * 100);
 const unitMoney = (cents: number) => new Intl.NumberFormat("es-MX",{style:"currency",currency:"MXN",minimumFractionDigits:4,maximumFractionDigits:6}).format(cents / 100);
-const newDraft = (): Draft => ({ title: "", description: "", imageUrl: "", galleryImageUrls: [], allowBasePurchase: false, photoSlots: [], basePriceCents: 0, currency: "MXN", lineIds: ["personalizaciones"], status: "draft", optionGroups: [], baseMaterials: [] });
+const newDraft = (): Draft => ({ title: "", description: "", imageUrl: "", videoUrl:"", galleryImageUrls: [], allowBasePurchase: false, photoSlots: [], basePriceCents: 0, currency: "MXN", lineIds: ["personalizaciones"], status: "draft", optionGroups: [], baseMaterials: [] });
 const isLineId = (x: string): x is LineId => ["reposteria", "personalizaciones", "fotografia"].includes(x);
 
 export default function AdminPage() {
@@ -201,6 +201,18 @@ export default function AdminPage() {
       setNotice("Imagen cargada. Guarda el producto para publicarla.");
     } catch (e) { setError(e instanceof Error ? e.message : "Error de imagen"); }
     finally { setImageUploading(false); }
+  }
+  async function uploadOptionImage(file:File,groupId:string,optionId:string){
+    if(!user)return;
+    setImageUploading(true);setError("");setNotice("");
+    try{
+      const body=new FormData();body.append("image",file);
+      const response=await fetch("/api/admin/product-image",{method:"POST",headers:{Authorization:"Bearer "+await user.getIdToken()},body,cache:"no-store"});
+      const data:{imageUrl?:string;error?:string}=await response.json();
+      if(!response.ok||!data.imageUrl)throw new Error(data.error||"No se pudo subir la imagen.");
+      setProduct(p=>({...p,optionGroups:p.optionGroups.map(g=>g.id===groupId?{...g,options:g.options.map(o=>o.id===optionId?{...o,imageUrl:data.imageUrl}:o)}:g)}));
+      setNotice("Diseño cargado. Guarda el producto para publicarlo.");
+    }catch(e){setError(e instanceof Error?e.message:"Error de imagen");}finally{setImageUploading(false);}
   }
   async function uploadGalleryImages(files: File[]) {
     if(!user){setError("Primero inicia sesión");return;}
@@ -493,6 +505,7 @@ export default function AdminPage() {
                 <label>Nombre del producto<input required maxLength={180} value={product.title} onChange={e=>setProduct(p=>({...p,title:e.target.value}))} placeholder="Ej. Libreta personalizada"/></label>
                 <label>Descripción<textarea maxLength={1500} rows={3} value={product.description} onChange={e=>setProduct(p=>({...p,description:e.target.value}))}/></label>
                 <label>URL pública de imagen (opcional)<input type="text" placeholder="https://..." value={product.imageUrl} onChange={e=>setProduct(p=>({...p,imageUrl:e.target.value}))}/></label>
+                <label>URL del video (MP4 o WebM, HTTPS; opcional)<input type="url" value={product.videoUrl} onChange={e=>setProduct(p=>({...p,videoUrl:e.target.value}))} placeholder="https://..."/></label>
                 <label>Adjuntar imagen principal (JPG, PNG o WebP; máximo 3 MB)
                   <input type="file" accept="image/jpeg,image/png,image/webp" disabled={imageUploading || loading} onChange={e=>{const file=e.target.files?.[0];if(file)void uploadProductImage(file);e.target.value="";}}/>
                 </label>
@@ -524,7 +537,7 @@ export default function AdminPage() {
                   <p>Selecciona las áreas del producto para las que se aceptan imágenes. Los archivos permanecen en el dispositivo del cliente hasta que envíe una solicitud privada al taller desde su carrito.</p>
                   {product.photoSlots.map((slot,i)=><div key={slot.id} className="admin__option">
                     <label>Área / sección<input maxLength={100} value={slot.label} onChange={e=>setProduct(p=>({...p,photoSlots:p.photoSlots.map((x,j)=>j===i?{...x,label:e.target.value}:x)}))}/></label>
-                    <label>Máximo de fotos<input type="number" min="1" max="10" value={slot.maxFiles} onChange={e=>setProduct(p=>({...p,photoSlots:p.photoSlots.map((x,j)=>j===i?{...x,maxFiles:Number(e.target.value)}:x)}))}/></label>
+                    <label>Máximo de fotos<input type="number" min="1" max="248" value={slot.maxFiles} onChange={e=>setProduct(p=>({...p,photoSlots:p.photoSlots.map((x,j)=>j===i?{...x,maxFiles:Number(e.target.value)}:x)}))}/></label>
                     <button type="button" className="admin__button admin__button--ghost" onClick={()=>setProduct(p=>({...p,photoSlots:p.photoSlots.filter((_,j)=>j!==i)}))}>Quitar</button>
                   </div>)}
                   <button type="button" className="admin__button admin__button--ghost" disabled={product.photoSlots.length>=10} onClick={()=>setProduct(p=>({...p,photoSlots:[...p.photoSlots,{id:crypto.randomUUID(),label:"Nueva sección",maxFiles:1}]}))}>+ Agregar sección de fotografías</button>
@@ -548,7 +561,9 @@ export default function AdminPage() {
                       <label>Opción<input value={option.label} onChange={e=>updateGroup(i,group=>({...group,options:group.options.map((o,k)=>k===j?{...o,label:e.target.value}:o)}))}/></label>
                       <label>Adicional MXN<input type="number" step=".01" min="0" value={option.priceCents/100} onChange={e=>updateGroup(i,group=>({...group,options:group.options.map((o,k)=>k===j?{...o,priceCents:asCents(e.target.value)}:o)}))}/></label>
                       <label>Tipo<select value={option.pricingMode} onChange={e=>updateGroup(i,group=>({...group,options:group.options.map((o,k)=>k===j?{...o,pricingMode:e.target.value as Option["pricingMode"]}:o)}))}><option value="fixed">Fijo</option><option value="perUnit">Por unidad</option></select></label>
-                      <button type="button" className="admin__button admin__button--ghost" onClick={()=>updateGroup(i,group=>({...group,options:group.options.filter((_,k)=>k!==j)}))}>Quitar</button>
+                      <label>Imagen del diseño (opcional)<input type="text" value={option.imageUrl??""} onChange={e=>updateGroup(i,group=>({...group,options:group.options.map((o,k)=>k===j?{...o,imageUrl:e.target.value}:o)}))}/></label>
+                       <label>Subir diseño<input type="file" accept="image/jpeg,image/png,image/webp" disabled={imageUploading||loading} onChange={e=>{const file=e.target.files?.[0];if(file)void uploadOptionImage(file,g.id,option.id);e.target.value="";}}/></label>
+                       <button type="button" className="admin__button admin__button--ghost" onClick={()=>updateGroup(i,group=>({...group,options:group.options.filter((_,k)=>k!==j)}))}>Quitar</button>
                     </div>)}
                     <div className="admin__actions">
                       <button type="button" className="admin__button admin__button--ghost" onClick={()=>updateGroup(i,group=>({...group,options:[...group.options,{id:crypto.randomUUID(),label:"Nueva opción",priceCents:0,pricingMode:"fixed"}]}))}>+ Agregar alternativa</button>
@@ -576,9 +591,9 @@ export default function AdminPage() {
               <div className="admin__records">{rows.products.map(item=><div className="admin__record" key={item.id}>
                 <div><strong>{String(item.title)}</strong><small>{String(item.status)} · {(item.lineIds as string[]).join(", ")}</small></div>
                 <strong>{money(Number(item.basePriceCents))}</strong>
-                <button type="button" className="admin__button admin__button--ghost" onClick={()=>{setProduct({title:String(item.title),description:String(item.description??""),imageUrl:String(item.imageUrl??""),galleryImageUrls:Array.isArray(item.galleryImageUrls)?item.galleryImageUrls as string[]:[],allowBasePurchase:permitsBasePurchase({title:String(item.title),allowBasePurchase:typeof item.allowBasePurchase==="boolean" ? item.allowBasePurchase : undefined}),photoSlots:photoSlotsForProduct({title:String(item.title),photoSlots:Array.isArray(item.photoSlots)?item.photoSlots as PhotoSlot[]:undefined}),basePriceCents:Number(item.basePriceCents),currency:"MXN",lineIds:(item.lineIds as string[]).filter(isLineId),status:item.status as Draft["status"],optionGroups:item.optionGroups as Group[],baseMaterials:item.baseMaterials as Bill[]});setEditingProduct(item.id);window.scrollTo({top:0,behavior:"smooth"});}}>Editar</button>
+                <button type="button" className="admin__button admin__button--ghost" onClick={()=>{setProduct({title:String(item.title),description:String(item.description??""),imageUrl:String(item.imageUrl??""),videoUrl:String(item.videoUrl??""),galleryImageUrls:Array.isArray(item.galleryImageUrls)?item.galleryImageUrls as string[]:[],allowBasePurchase:permitsBasePurchase({title:String(item.title),allowBasePurchase:typeof item.allowBasePurchase==="boolean" ? item.allowBasePurchase : undefined}),photoSlots:photoSlotsForProduct({title:String(item.title),photoSlots:Array.isArray(item.photoSlots)?item.photoSlots as PhotoSlot[]:undefined}),basePriceCents:Number(item.basePriceCents),currency:"MXN",lineIds:(item.lineIds as string[]).filter(isLineId),status:item.status as Draft["status"],optionGroups:notebookOptionGroups({title:String(item.title),optionGroups:item.optionGroups as Group[]}),baseMaterials:item.baseMaterials as Bill[]});setEditingProduct(item.id);window.scrollTo({top:0,behavior:"smooth"});}}>Editar</button>
                 {item.status==="draft" ? <button type="button" className="admin__button admin__button--ghost" disabled={loading} onClick={()=>void deleteRecord("products",item.id,String(item.title))}>Eliminar borrador</button> :
-                 <button type="button" className="admin__button admin__button--ghost" disabled={loading || item.status==="archived"} onClick={()=>void save("products",{title:item.title,description:item.description??"",imageUrl:item.imageUrl??"",galleryImageUrls:item.galleryImageUrls??[],allowBasePurchase:item.allowBasePurchase===true,photoSlots:item.photoSlots??[],basePriceCents:item.basePriceCents,currency:"MXN",lineIds:item.lineIds,status:"archived",optionGroups:item.optionGroups,baseMaterials:item.baseMaterials},item.id)}>Archivar</button>}
+                 <button type="button" className="admin__button admin__button--ghost" disabled={loading || item.status==="archived"} onClick={()=>void save("products",{title:item.title,description:item.description??"",imageUrl:item.imageUrl??"",videoUrl:item.videoUrl??"",galleryImageUrls:item.galleryImageUrls??[],allowBasePurchase:item.allowBasePurchase===true,photoSlots:item.photoSlots??[],basePriceCents:item.basePriceCents,currency:"MXN",lineIds:item.lineIds,status:"archived",optionGroups:item.optionGroups,baseMaterials:item.baseMaterials},item.id)}>Archivar</button>}
               </div>)}</div>
             </section>
           )}
@@ -607,7 +622,7 @@ export default function AdminPage() {
               {item.photos.length>0&&<div><strong>Fotografías privadas:</strong>
                 <div className="admin__request-photos">{item.photos.filter(photo=>photo.uploaded).map(photo=>
                   <button type="button" className="admin__button admin__button--ghost" key={photo.id} onClick={()=>void downloadRequestPhoto(item.id,photo.id)}>
-                    Descargar {photo.slotLabel}: {photo.fileName}
+                    Descargar {photo.slotLabel}: {photo.fileName}{photo.paper?` · ${photo.paper==="opalina"?"Opalina":photo.paper==="laminated"?"Fotográfico enmicado":"Fotográfico"} × ${photo.copies??1}`:""}
                   </button>)}</div>
               </div>}
             </article>)}

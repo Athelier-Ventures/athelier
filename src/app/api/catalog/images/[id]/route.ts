@@ -24,11 +24,12 @@ export async function GET(_request: Request, {params}: Params) {
       });
     }
     const db = publicDatabase();
-    const [main, gallery] = await Promise.all([
+    const [main, gallery, options] = await Promise.all([
       db.collection("admin_products").where("imageUrl", "==", imageUrl).limit(10).get(),
       db.collection("admin_products").where("galleryImageUrls", "array-contains", imageUrl).limit(10).get(),
+      db.collection("admin_products").where("optionImageUrls", "array-contains", imageUrl).limit(10).get(),
     ]);
-    if (![...main.docs, ...gallery.docs].some(doc => doc.get("status") === "published"))
+    if (![...main.docs, ...gallery.docs, ...options.docs].some(doc => doc.get("status") === "published"))
       throw new AdminApiError(404,"NOT_FOUND","Imagen no disponible");
     const object = productImageBucket().file("catalog-products/" + id);
     const [metadata] = await object.getMetadata();

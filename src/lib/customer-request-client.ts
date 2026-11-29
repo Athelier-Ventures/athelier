@@ -1,4 +1,5 @@
 "use client";
+import { isStandardNotebook, MAX_REQUEST_PHOTOS } from "@/lib/commerce";
 import type { CartItem } from "@/lib/cart-client";
 import { readPrivatePhoto } from "@/lib/private-cart-photos";
 
@@ -17,13 +18,14 @@ export async function submitCustomerRequest(items:CartItem[],contact:ClientConta
     if(file.size>2*1024*1024)throw new Error("La fotografía "+photo.fileName+" supera 2 MB.");
     uploads.push({itemId:item.id,photoId:photo.id,file});
   }
-  if(uploads.length>20)throw new Error("Máximo 20 fotografías por solicitud.");
+  const maxPhotos=items.some(item=>isStandardNotebook({title:item.productTitle}))?MAX_REQUEST_PHOTOS:20;
+  if(uploads.length>maxPhotos)throw new Error("Máximo "+maxPhotos+" archivos por solicitud.");
   const body={
     ...contact,
     items:items.map(item=>({
       id:item.id,productId:item.productId,quantity:item.quantity,
-      selections:item.selections,
-      photos:(item.photoAttachments??[]).map(photo=>({id:photo.id,slotId:photo.slotId,fileName:photo.fileName})),
+      selections:item.selections,expectedUnitPriceCents:item.unitPriceCents,
+      photos:(item.photoAttachments??[]).map(photo=>({id:photo.id,slotId:photo.slotId,fileName:photo.fileName,paper:photo.paper,copies:photo.copies})),
     })),
   };
   const initialized=await responseJson(await fetch("/api/customer-requests",{

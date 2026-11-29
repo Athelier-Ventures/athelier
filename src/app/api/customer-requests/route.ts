@@ -7,7 +7,7 @@ export async function POST(request:Request) {
   try {
     checkOrigin(request);
     publicUploadGate();
-    if(Number(request.headers.get("content-length")||0)>65_536)throw new AdminApiError(413,"PAYLOAD_TOO_LARGE","Solicitud demasiado grande.");
+    if(Number(request.headers.get("content-length")||0)>262_144)throw new AdminApiError(413,"PAYLOAD_TOO_LARGE","Solicitud demasiado grande.");
     const parsed=requestSchema.safeParse(await request.json());
     if(!parsed.success)throw new AdminApiError(400,"INVALID_INPUT","Verifica nombre, contacto, fotografías y consentimiento.");
     const {name,email,phone,note,items}=parsed.data;

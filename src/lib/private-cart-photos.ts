@@ -3,10 +3,12 @@
 /** Customer photographs are kept only in IndexedDB on this device until secure order intake exists.
  * No private image bytes are uploaded, placed in localStorage or cached by the public service worker.
  */
+import type { PhotoAttachment } from "./commerce";
+
 const DB_NAME = "athelier-private-cart-photos-v1";
 const STORE = "files";
 
-export type PendingPhoto = { id: string; slotId: string; slotLabel: string; fileName: string; file: File };
+export type PendingPhoto = PhotoAttachment & { file: File };
 export type PhotoReference = Omit<PendingPhoto, "file">;
 
 function openDb(): Promise<IDBDatabase> {

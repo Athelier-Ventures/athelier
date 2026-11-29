@@ -38,9 +38,10 @@ export const inputSchemas = {
   products: z.object({
     title: required, description: z.string().max(1500).default(""),
     imageUrl: z.union([z.url({ protocol: /^https$/ }), z.string().regex(/^\/api\/catalog\/images\/[0-9a-f-]{36}$/i), z.literal("")]).default(""),
+    videoUrl:z.union([z.url({protocol:/^https$/}),z.literal("")]).default(""),
     galleryImageUrls: z.array(z.union([z.url({ protocol: /^https$/ }), z.string().regex(/^\/api\/catalog\/images\/[0-9a-f-]{36}$/i)])).max(6).default([]),
     allowBasePurchase: z.boolean().default(false),
-    photoSlots: z.array(z.object({ id, label: required, maxFiles: z.number().int().min(1).max(10) }).strict()).max(10).default([]),
+    photoSlots: z.array(z.object({ id, label: required, maxFiles: z.number().int().min(1).max(248) }).strict()).max(10).default([]),
     basePriceCents: money,
     currency: z.literal("MXN"),
     lineIds: lines,
@@ -53,6 +54,7 @@ export const inputSchemas = {
       options: z.array(z.object({
         id, label: required, priceCents: money,
         pricingMode: z.enum(["fixed", "perUnit"]),
+        imageUrl:z.union([z.url({protocol:/^https$/}),z.string().regex(/^\/api\/catalog\/images\/[0-9a-f-]{36}$/i),z.literal("")]).optional(),
       }).strict()).min(1).max(50),
     }).strict()).max(50),
     baseMaterials: z.array(z.object({
